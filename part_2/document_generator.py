@@ -4,15 +4,16 @@ from typing import Dict, List, Optional, Any
 from dotenv import load_dotenv
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_community.chat_models.tongyi import ChatTongyi
-from langchain_community.chat_models import ChatOpenAI
+from langchain_openai import ChatOpenAI
 
 from code_analyzer import CodeAnalyzer
 from prompt_templates import (
     REQUIREMENTS_DOC_PROMPT,
     ARCHITECTURE_DOC_PROMPT,
     TEST_DOC_PROMPT,
-    USER_MANUAL_PROMPT
+    USER_MANUAL_PROMPT,
+    OVERALL_REQUIREMENTS_ANALYSIS_PROMPT,
+    OVERALL_REQUIREMENTS_GENERATION_PROMPT
 )
 from document_validator import DocumentValidator
 
@@ -49,7 +50,8 @@ class DocumentGeneratorAgent:
             "requirements": REQUIREMENTS_DOC_PROMPT,
             "architecture": ARCHITECTURE_DOC_PROMPT,
             "test": TEST_DOC_PROMPT,
-            "user_manual": USER_MANUAL_PROMPT
+            "user_manual": USER_MANUAL_PROMPT,
+            "overall_requirements": OVERALL_REQUIREMENTS_GENERATION_PROMPT
         }
     
     def _create_llm(self, model_type: str):
@@ -57,9 +59,12 @@ class DocumentGeneratorAgent:
         load_dotenv()
         
         if model_type == "tongyi":
-            return ChatTongyi(
-                model="qwen3-max",
+            return ChatOpenAI(
+                model="qwen3.5-plus",
                 temperature=0.3,
+                api_key=os.getenv("DASHSCOPE_API_KEY"),
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                max_tokens=4000
             )
         elif model_type == "openai":
             return ChatOpenAI(
@@ -112,7 +117,7 @@ class DocumentGeneratorAgent:
         生成指定类型的文档
         
         Args:
-            doc_type: 文档类型 ("requirements", "architecture", "test", "user_manual")
+            doc_type: 文档类型 ("requirements", "architecture", "test", "user_manual", "overall_requirements")
             code_structure: 代码结构的 JSON 字符串
             system_description: 系统描述文本
             
@@ -122,9 +127,11 @@ class DocumentGeneratorAgent:
         if doc_type not in self.doc_templates:
             raise ValueError(f"不支持的文档类型：{doc_type}。支持的类型：{list(self.doc_templates.keys())}")
         
+        if doc_type == "overall_requirements":
+            return self._generate_overall_requirements(code_structure, system_description)
+        
         template = self.doc_templates[doc_type]
         
-        # 填充模板
         prompt = template.format(
             code_structure=code_structure,
             system_description=system_description
@@ -133,7 +140,6 @@ class DocumentGeneratorAgent:
         self._log(f"\n[生成 {doc_type} 文档]")
         self._log(f"  - Prompt 长度：{len(prompt)} 字符")
         
-        # 调用 LLM 生成
         response = self.llm.invoke([
             SystemMessage(content="你是一个专业的技术文档生成助手。"),
             HumanMessage(content=prompt)
@@ -141,7 +147,63 @@ class DocumentGeneratorAgent:
         
         content = response.content.strip()
         
-        # 清理可能的 markdown 标记
+        if content.startswith("```markdown"):
+            content = content[11:]
+        if content.endswith("```"):
+            content = content[:-3]
+        
+        self._log(f"  - 生成文档长度：{len(content)} 字符")
+        
+        return content
+    
+    def _generate_overall_requirements(self, code_structure: str, system_description: str) -> str:
+        """
+        双层 Prompt 流水线生成整体需求文档
+        
+        Stage 1: 代码分析 -> JSON 结构化数据
+        Stage 2: JSON 数据 -> Markdown 文档
+        """
+        self._log(f"\n[生成 overall_requirements 文档 - 双层流水线]")
+        
+        # Stage 1: 分析
+        self._log(f"  [Stage 1/2] 代码分析...")
+        analysis_prompt = OVERALL_REQUIREMENTS_ANALYSIS_PROMPT.format(
+            code_structure=code_structure,
+            system_description=system_description
+        )
+        
+        analysis_response = self.llm.invoke([
+            SystemMessage(content="你是一个资深的系统架构师与代码分析专家。"),
+            HumanMessage(content=analysis_prompt)
+        ])
+        
+        analysis_result = analysis_response.content.strip()
+        
+        if analysis_result.startswith("```json"):
+            analysis_result = analysis_result[7:]
+        if analysis_result.startswith("```"):
+            analysis_result = analysis_result[3:]
+        if analysis_result.endswith("```"):
+            analysis_result = analysis_result[:-3]
+        
+        self._log(f"  - 分析结果长度：{len(analysis_result)} 字符")
+        
+        # Stage 2: 生成
+        self._log(f"  [Stage 2/2] 文档生成...")
+        generation_prompt = OVERALL_REQUIREMENTS_GENERATION_PROMPT.format(
+            analysis_result=analysis_result,
+            system_description=system_description
+        )
+        
+        self._log(f"  - 生成 Prompt 长度：{len(generation_prompt)} 字符")
+        
+        generation_response = self.llm.invoke([
+            SystemMessage(content="你是一个资深的系统架构师、产品经理与医疗信息化分析师。"),
+            HumanMessage(content=generation_prompt)
+        ])
+        
+        content = generation_response.content.strip()
+        
         if content.startswith("```markdown"):
             content = content[11:]
         if content.endswith("```"):
@@ -169,7 +231,7 @@ class DocumentGeneratorAgent:
             文档类型到文档内容的映射
         """
         if doc_types is None:
-            doc_types = list(self.doc_templates.keys())
+            doc_types = [k for k in self.doc_templates.keys() if k != "overall_requirements"]
         
         # 步骤 1: 分析代码
         code_structure = self.analyze_code(source_path)

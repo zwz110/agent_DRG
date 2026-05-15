@@ -332,7 +332,7 @@ with tab2:
     st.title("📄 文档生成智能体")
     st.markdown("基于源代码和系统描述，自动生成需求分析、架构设计、测试文档等")
 
-    @st.cache_resource
+    @st.cache_resource(show_spinner=False)
     def load_doc_agent():
         from document_generator import DocumentGeneratorAgent
         return DocumentGeneratorAgent(verbose=False)
@@ -370,45 +370,109 @@ with tab2:
 
     output_dir = os.path.join(os.path.dirname(__file__), "part_2", "output")
 
+    doc_type_options = {
+        "requirements": "需求分析文档",
+        "architecture": "架构设计文档",
+        "test": "测试文档",
+        "user_manual": "用户手册"
+    }
+
+    selected_docs = st.multiselect(
+        "选择生成的文档类型",
+        options=list(doc_type_options.keys()),
+        format_func=lambda x: doc_type_options[x],
+        default=["requirements"],
+        help="可多选，默认选中需求分析文档"
+    )
+
+    generate_overall = st.checkbox(
+        "同时生成整体项目需求文档",
+        help="分析全部四个模块，生成整个 DRG 智能体系统的项目级需求分析文档"
+    )
+
     if st.button("📝 生成文档", type="primary", use_container_width=True):
-        with st.spinner("正在生成文档..."):
-            try:
-                agent = load_doc_agent()
-                documents = agent.generate_all_documents(source_path, system_description)
-                file_paths = agent.save_documents(documents, output_dir)
+        if not selected_docs and not generate_overall:
+            st.error("请至少选择一种文档类型")
+        else:
+            with st.spinner("正在生成文档..."):
+                try:
+                    agent = load_doc_agent()
+                    documents = agent.generate_all_documents(
+                        source_path,
+                        system_description,
+                        doc_types=selected_docs if selected_docs else []
+                    )
+                    file_paths = agent.save_documents(documents, output_dir)
 
-                st.markdown("---")
-                st.subheader("📊 生成结果")
-                for doc_type, path in zip(documents.keys(), file_paths):
-                    st.success(f"✅ {doc_type}: `{path}`")
+                    if generate_overall:
+                        st.info("正在生成整体项目需求文档...")
+                        overall_desc = "DRG 智能体系统是一个包含四大模块的医疗信息化平台：part_1（DRG 分组核心）、part_2（文档生成）、part_3（测试用例生成）、part_4（虚拟文档系统）。各模块通过统一文档提交 SDK 与虚拟文档系统集成。"
+                        all_parts_path = os.path.dirname(__file__)
+                        overall_content = agent.generate_document(
+                            "overall_requirements",
+                            agent.analyze_code(all_parts_path),
+                            overall_desc
+                        )
+                        overall_file = os.path.join(output_dir, "整体项目需求分析文档.md")
+                        with open(overall_file, 'w', encoding='utf-8') as f:
+                            f.write(overall_content)
+                        documents["overall_requirements"] = overall_content
+                        file_paths.append(overall_file)
+                        st.success(f"✅ overall_requirements: `{overall_file}`")
 
-                st.subheader("📤 提交到虚拟文档系统")
-                with st.spinner("正在提交..."):
+                    st.markdown("---")
+                    st.subheader(" 生成结果")
+                    for doc_type, path in zip(documents.keys(), file_paths):
+                        st.success(f"✅ {doc_type}: `{path}`")
+
+                    st.subheader("📤 提交到虚拟文档系统")
                     try:
-                        from doc_submission_sdk import DocumentSubmissionClient
-                        client = DocumentSubmissionClient(server_url="http://localhost:5000", offline_cache=True)
-                        doc_type_map = {"requirements": "requirement", "architecture": "design", "test": "test", "user_manual": "other"}
-                        for doc_type, content in documents.items():
-                            server_doc_type = doc_type_map.get(doc_type, "other")
-                            result = client.submit(
-                                title=f"{doc_type}文档",
-                                doc_type=server_doc_type,
-                                content=content,
-                                generated_by="Document_Agent_Web",
-                                metadata={"doc_type_original": doc_type, "content_length": len(content)}
-                            )
-                            if result.status == "success":
-                                st.success(f"  ✅ {doc_type}: {result.doc_id} (v{result.version})")
-                            else:
-                                st.warning(f"  ⚠️ {doc_type}: 已缓存到本地")
-                        if client.get_cache_count() > 0:
-                            st.info(f"  缓存目录：{client.cache_dir}，待服务端恢复后自动提交")
-                    except ImportError:
-                        st.info("  [跳过] 未找到 part_4 提交 SDK")
-                    except Exception as e:
-                        st.warning(f"  ⚠️ 提交失败：{e}")
-            except Exception as e:
-                st.error(f"❌ 文档生成失败：{e}")
+                        import requests
+                        health_resp = requests.get("http://localhost:5000/", timeout=3)
+                        server_available = health_resp.status_code == 200
+                    except Exception:
+                        server_available = False
+
+                    if server_available:
+                        with st.spinner("正在提交..."):
+                            try:
+                                from doc_submission_sdk import DocumentSubmissionClient
+                                client = DocumentSubmissionClient(
+                                    server_url="http://localhost:5000",
+                                    offline_cache=True,
+                                    retry_count=2
+                                )
+                                doc_type_map = {
+                                    "requirements": "requirement",
+                                    "architecture": "design",
+                                    "test": "test",
+                                    "user_manual": "other",
+                                    "overall_requirements": "requirement"
+                                }
+                                for doc_type, content in documents.items():
+                                    server_doc_type = doc_type_map.get(doc_type, "other")
+                                    title = "整体项目需求分析文档" if doc_type == "overall_requirements" else f"{doc_type}文档"
+                                    result = client.submit(
+                                        title=title,
+                                        doc_type=server_doc_type,
+                                        content=content,
+                                        generated_by="Document_Agent_Web",
+                                        metadata={"doc_type_original": doc_type, "content_length": len(content)}
+                                    )
+                                    if result.status == "success":
+                                        st.success(f"  ✅ {doc_type}: {result.doc_id} (v{result.version})")
+                                    else:
+                                        st.warning(f"  ️ {doc_type}: 已缓存到本地")
+                                if client.get_cache_count() > 0:
+                                    st.info(f"  缓存目录：{client.cache_dir}，待服务端恢复后自动提交")
+                            except ImportError:
+                                st.info("  [跳过] 未找到 part_4 提交 SDK")
+                            except Exception as e:
+                                st.warning(f"  ⚠️ 提交失败：{e}")
+                    else:
+                        st.info("  ⚠️ 虚拟文档系统服务端未运行，文档已保存到本地输出目录")
+                except Exception as e:
+                    st.error(f"❌ 文档生成失败：{e}")
 
 
 # ==================== Tab 3: 测试用例 ====================

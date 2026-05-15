@@ -7,8 +7,7 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from langchain.tools import BaseTool
-from langchain_community.chat_models.tongyi import ChatTongyi
-from langchain_community.chat_models import ChatOpenAI
+from langchain_openai import ChatOpenAI
 from pydantic import Field
 
 # 导入 DRG 规则引擎
@@ -40,9 +39,12 @@ class MedicalRecordParser:
         load_dotenv()
         
         if model_type == "tongyi":
-            return ChatTongyi(
-                model="qwen3-max",
+            return ChatOpenAI(
+                model="qwen3.5-plus",
                 temperature=0.1,
+                api_key=os.getenv("DASHSCOPE_API_KEY"),
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                max_tokens=2000
             )
         elif model_type == "openai":
             return ChatOpenAI(
@@ -325,12 +327,13 @@ class DRGAgent:
         """创建 LLM 实例"""
         load_dotenv()
         
-        # 优先使用通义千问
+        # 优先使用通义千问（OpenAI 兼容接口）
         if os.getenv("DASHSCOPE_API_KEY"):
-            return ChatTongyi(
-                model="qwen3-max",
+            return ChatOpenAI(
+                model="qwen3.5-plus",
                 temperature=0.3,
                 api_key=os.getenv("DASHSCOPE_API_KEY"),
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
                 max_tokens=2000
             )
         # 备选 OpenAI
