@@ -1,10 +1,16 @@
 import os
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
+import logging
 
 from document_storage import DocumentStorage
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 app = FastAPI(
@@ -12,6 +18,19 @@ app = FastAPI(
     description="DRG 智能体系统的统一文档存储与管理服务",
     version="1.0.0"
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """记录 422 校验失败详情"""
+    errors = exc.errors()
+    body = await request.body()
+    logger.warning(f"请求校验失败: {errors}")
+    logger.warning(f"请求体: {body.decode('utf-8', errors='replace')[:500]}")
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errors}
+    )
 
 app.add_middleware(
     CORSMiddleware,

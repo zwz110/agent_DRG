@@ -40,7 +40,7 @@ class MedicalRecordParser:
         
         if model_type == "tongyi":
             return ChatOpenAI(
-                model="qwen3.5-plus",
+                model="qwen3.6-plus",
                 temperature=0.1,
                 api_key=os.getenv("DASHSCOPE_API_KEY"),
                 base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
@@ -330,7 +330,7 @@ class DRGAgent:
         # 优先使用通义千问（OpenAI 兼容接口）
         if os.getenv("DASHSCOPE_API_KEY"):
             return ChatOpenAI(
-                model="qwen3.5-plus",
+                model="qwen3.6-plus",
                 temperature=0.3,
                 api_key=os.getenv("DASHSCOPE_API_KEY"),
                 base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",

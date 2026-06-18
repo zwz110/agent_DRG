@@ -60,11 +60,11 @@ class DocumentGeneratorAgent:
         
         if model_type == "tongyi":
             return ChatOpenAI(
-                model="qwen3.5-plus",
+                model="qwen3.6-plus",
                 temperature=0.3,
                 api_key=os.getenv("DASHSCOPE_API_KEY"),
                 base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-                max_tokens=4000
+                max_tokens=16000
             )
         elif model_type == "openai":
             return ChatOpenAI(
@@ -140,17 +140,23 @@ class DocumentGeneratorAgent:
         self._log(f"\n[生成 {doc_type} 文档]")
         self._log(f"  - Prompt 长度：{len(prompt)} 字符")
         
-        response = self.llm.invoke([
-            SystemMessage(content="你是一个专业的技术文档生成助手。"),
-            HumanMessage(content=prompt)
-        ])
-        
-        content = response.content.strip()
-        
-        if content.startswith("```markdown"):
-            content = content[11:]
-        if content.endswith("```"):
-            content = content[:-3]
+        # 尝试生成，最多重试 1 次
+        for attempt in range(2):
+            response = self.llm.invoke([
+                SystemMessage(content="你是一个专业的技术文档生成助手。"),
+                HumanMessage(content=prompt)
+            ])
+            
+            content = response.content.strip() if response.content else ""
+            
+            if content.startswith("```markdown"):
+                content = content[11:]
+            if content.endswith("```"):
+                content = content[:-3]
+            
+            if content:
+                break
+            self._log(f"  - 第 {attempt + 1} 次生成内容为空，重试中...")
         
         self._log(f"  - 生成文档长度：{len(content)} 字符")
         
@@ -167,9 +173,10 @@ class DocumentGeneratorAgent:
         
         # Stage 1: 分析
         self._log(f"  [Stage 1/2] 代码分析...")
-        analysis_prompt = OVERALL_REQUIREMENTS_ANALYSIS_PROMPT.format(
-            code_structure=code_structure,
-            system_description=system_description
+        analysis_prompt = OVERALL_REQUIREMENTS_ANALYSIS_PROMPT.replace(
+            "{code_structure}", code_structure
+        ).replace(
+            "{system_description}", system_description
         )
         
         analysis_response = self.llm.invoke([
@@ -190,9 +197,10 @@ class DocumentGeneratorAgent:
         
         # Stage 2: 生成
         self._log(f"  [Stage 2/2] 文档生成...")
-        generation_prompt = OVERALL_REQUIREMENTS_GENERATION_PROMPT.format(
-            analysis_result=analysis_result,
-            system_description=system_description
+        generation_prompt = OVERALL_REQUIREMENTS_GENERATION_PROMPT.replace(
+            "{analysis_result}", analysis_result
+        ).replace(
+            "{system_description}", system_description
         )
         
         self._log(f"  - 生成 Prompt 长度：{len(generation_prompt)} 字符")

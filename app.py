@@ -12,12 +12,21 @@ import os
 import sys
 import json
 import streamlit as st
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # 添加各 part 路径
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "part_1"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "part_2"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "part_3"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "part_4"))
+
+# 规则文件路径：优先使用环境变量，否则使用默认路径
+RULES_FILE_PATH = os.getenv(
+    "DRG_RULES_PATH",
+    os.path.join(os.path.dirname(__file__), "part_1", "example_rules.json")
+)
 
 from DRG_agent import create_drg_agent
 
@@ -54,9 +63,8 @@ with tab1:
 
     @st.cache_resource
     def load_drg_agent():
-        rules_file = os.path.join(os.path.dirname(__file__), "part_1", "example_rules.json")
-        if os.path.exists(rules_file):
-            return create_drg_agent(rules_file=rules_file, verbose=False)
+        if os.path.exists(RULES_FILE_PATH):
+            return create_drg_agent(rules_file=RULES_FILE_PATH, verbose=False)
         return None
 
     def submit_drg_report(report: str, medical_record: str) -> dict:
@@ -229,8 +237,7 @@ with tab1:
                 with st.spinner(f"正在批量分组 {len(json_features)} 个病人..."):
                     try:
                         from DRGRuleEngine import DRGRuleEngine
-                        rules_file = os.path.join(os.path.dirname(__file__), "part_1", "example_rules.json")
-                        engine = DRGRuleEngine(rules_file)
+                        engine = DRGRuleEngine(RULES_FILE_PATH)
                         
                         results = []
                         for i, features in enumerate(json_features):
@@ -240,12 +247,32 @@ with tab1:
                                 "主要诊断": features.get("main_diagnosis", "未知"),
                                 "DRG 组号": result["group_code"] if result else "未匹配",
                                 "组名": result["group_name"] if result else "-",
-                                "置信度": f"{confidence:.0%}"
+                                "置信度": f"{confidence:.0%}",
+                                "入组原因": "\n".join(reasoning) if reasoning else "-"
                             })
                         
                         st.markdown("---")
                         st.subheader("📊 批量分组结果")
-                        st.dataframe(results, use_container_width=True, hide_index=True)
+                        
+                        # 表格只展示关键信息
+                        table_data = [
+                            {"序号": r["序号"], "主要诊断": r["主要诊断"], 
+                             "DRG 组号": r["DRG 组号"], "组名": r["组名"], 
+                             "置信度": r["置信度"]}
+                            for r in results
+                        ]
+                        st.dataframe(table_data, use_container_width=True, hide_index=True)
+                        
+                        # 逐条展示推理路径
+                        st.markdown("---")
+                        st.subheader(" 入组原因详情")
+                        for r in results:
+                            with st.expander(f"病例 {r['序号']}: {r['主要诊断']} → {r['DRG 组号']} ({r['组名']})"):
+                                if r["入组原因"] != "-":
+                                    for line in r["入组原因"].split("\n"):
+                                        st.write(f"- {line}")
+                                else:
+                                    st.warning("未匹配到 DRG 组")
                         
                         matched = sum(1 for r in results if r["DRG 组号"] != "未匹配")
                         st.metric("匹配成功", f"{matched}/{len(results)}")
@@ -255,10 +282,10 @@ with tab1:
                         local_file = os.path.join(output_dir, "drg_report_batch.md")
                         
                         report_content = f"# DRG 批量分组报告\n\n共 {len(results)} 个病人，匹配成功 {matched} 个\n\n"
-                        report_content += "| 序号 | 主要诊断 | DRG 组号 | 组名 | 置信度 |\n"
-                        report_content += "|------|----------|----------|------|--------|\n"
+                        report_content += "| 序号 | 主要诊断 | DRG 组号 | 组名 | 置信度 | 入组原因 |\n"
+                        report_content += "|------|----------|----------|------|--------|----------|\n"
                         for r in results:
-                            report_content += f"| {r['序号']} | {r['主要诊断']} | {r['DRG 组号']} | {r['组名']} | {r['置信度']} |\n"
+                            report_content += f"| {r['序号']} | {r['主要诊断']} | {r['DRG 组号']} | {r['组名']} | {r['置信度']} | {r['入组原因']} |\n"
                         
                         with open(local_file, 'w', encoding='utf-8') as f:
                             f.write(report_content)
@@ -278,8 +305,7 @@ with tab1:
                 with st.spinner("正在执行规则引擎分组..."):
                     try:
                         from DRGRuleEngine import DRGRuleEngine
-                        rules_file = os.path.join(os.path.dirname(__file__), "part_1", "example_rules.json")
-                        engine = DRGRuleEngine(rules_file)
+                        engine = DRGRuleEngine(RULES_FILE_PATH)
                         
                         result, reasoning, confidence = engine.classify(json_features)
                         
@@ -450,6 +476,9 @@ with tab2:
                                     "overall_requirements": "requirement"
                                 }
                                 for doc_type, content in documents.items():
+                                    if not content or not content.strip():
+                                        st.warning(f"  ⚠️ {doc_type}: 文档内容为空，跳过提交")
+                                        continue
                                     server_doc_type = doc_type_map.get(doc_type, "other")
                                     title = "整体项目需求分析文档" if doc_type == "overall_requirements" else f"{doc_type}文档"
                                     result = client.submit(
@@ -483,9 +512,8 @@ with tab3:
     @st.cache_resource
     def load_test_agent():
         from test_case_generator import TestCaseGeneratorAgent
-        rules_file = os.path.join(os.path.dirname(__file__), "part_1", "example_rules.json")
-        if os.path.exists(rules_file):
-            return TestCaseGeneratorAgent(rules_file, verbose=False)
+        if os.path.exists(RULES_FILE_PATH):
+            return TestCaseGeneratorAgent(RULES_FILE_PATH, verbose=False)
         return None
 
     output_dir = os.path.join(os.path.dirname(__file__), "part_3", "output")

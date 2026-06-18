@@ -205,16 +205,24 @@ class DocumentSubmissionClient:
         """
         results = []
         cache_files = glob.glob(os.path.join(self.cache_dir, "*.json"))
+        skipped = 0
         
         for cache_file in cache_files:
             try:
                 with open(cache_file, 'r', encoding='utf-8') as f:
                     payload = json.load(f)
                 
-                result = self.submit(**payload)
-                
-                if result.status == "success":
+                # 过滤空内容缓存（直接删除不提交）
+                content = payload.get("content", "")
+                if not content or not content.strip():
                     os.remove(cache_file)
+                    skipped += 1
+                    continue
+                
+                # 先删除原始缓存文件，避免提交失败时 _cache_offline 重复缓存导致翻倍
+                os.remove(cache_file)
+                
+                result = self.submit(**payload)
                 
                 results.append(result)
                 
@@ -224,6 +232,12 @@ class DocumentSubmissionClient:
                     error=str(e)
                 ))
         
+        if skipped > 0:
+            results.insert(0, SubmissionResult(
+                doc_id="", version="", status="info",
+                message=f"已清理 {skipped} 个空内容缓存文件"
+            ))
+        
         return results
     
     def get_cache_count(self) -> int:
@@ -231,7 +245,10 @@ class DocumentSubmissionClient:
         return len(glob.glob(os.path.join(self.cache_dir, "*.json")))
     
     def _cache_offline(self, payload: dict):
-        """离线缓存提交失败的文档"""
+        """离线缓存提交失败的文档（过滤空内容）"""
+        content = payload.get("content", "")
+        if not content or not content.strip():
+            return  # 不缓存空内容
         cache_file = os.path.join(self.cache_dir, f"{uuid.uuid4().hex[:12]}.json")
         with open(cache_file, 'w', encoding='utf-8') as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)

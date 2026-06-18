@@ -26,15 +26,21 @@ pip install -r requirements.txt
 
 ## 二、配置 API 密钥
 
-### 1. 复制配置文件
+### 1. 项目根目录配置
 
-```bash
-copy part_1\.env.example part_1\.env
-copy part_2\.env.example part_2\.env
-copy part_4\.env.example part_4\.env
+在项目根目录创建 `.env` 文件（已自动生成模板）：
+
+```env
+# 规则文件路径（可自定义）
+DRG_RULES_PATH=part_1/example_rules.json
+
+# 虚拟文档系统服务端地址
+DOC_SERVER_URL=http://localhost:5000
 ```
 
-### 2. 编辑 `.env` 文件
+如需使用自定义 DRG 规则文件，修改 `DRG_RULES_PATH` 为你的文件路径（支持 JSON/XML/Excel 格式）。
+
+### 2. 各模块 API 密钥配置
 
 打开 `part_1\.env`，填入你的 API 密钥：
 
